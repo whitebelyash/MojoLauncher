@@ -527,6 +527,17 @@
     <string name="mod_manager_mod_remove">Remove</string>
     <string name="mod_manager_disable_title">Disable mod</string>
     <string name="mod_manager_disable_message">Disabling this mod will also disable %1$d mods dependent on it. Do you want to continue?</string>
+    <string name="mod_manager_checking_dependencies">Checking mod dependencies…</string>
+    <string name="mod_manager_deps_resolving">Resolving mod dependencies…</string>
+    <string name="mod_manager_deps_report_title">Missing dependencies</string>
+    <string name="mod_manager_deps_report_mod">%1$s (%2$s):</string>
+    <string name="mod_manager_deps_report_missing">  - %1$s: missing or disabled</string>
+    <string name="mod_manager_deps_report_version">  - %1$s: wrong version (requires %2$s)</string>
+    <string name="mod_manager_deps_report_suggestion">Install the missing mods from Modrinth or CurseForge</string>
+    <string name="mod_manager_deps_disabled_toast">%1$d mod(s) were disabled due to missing dependencies. Check the mod manager for details.</string>
+    <string name="mod_manager_deps_confirm_title">Dependencies required</string>
+    <string name="mod_manager_deps_confirm_message">This mod requires %1$d additional mod(s):\n%2$s\n\nDownload and install them too?</string>
+    <string name="mod_manager_deps_installing_toast">Installing %1$d dependent mod(s): %2$s</string>
     <string name="loading_screen_booted">Ready - running on %1$s!</string>
     <string name="loading_screen_warning">If you are stuck here, the game might have crashed</string>
     <string name="preference_metadata_clear">Clear metadata cache</string>
