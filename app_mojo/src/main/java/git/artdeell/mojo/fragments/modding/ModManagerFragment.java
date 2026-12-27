@@ -61,10 +61,14 @@ public class ModManagerFragment extends Fragment {
             }
             Platform modPlatform = instance.moddingData.platform;
             List<ModInfo> modInfoList = ModScanner.findMods(mModsFolder, modPlatform);
+            if(modInfoList == null) {
+                Tools.runOnUiThread(() -> mProgressBar.setVisibility(View.GONE));
+                return;
+            }
             DependencyScanner scanner = new DependencyScanner(modPlatform, modInfoList);
             Tools.runOnUiThread(()->{
                 if(isRemoving() || isDetached()) return;
-                ModAdapter modAdapter = new ModAdapter(modInfoList, modPlatform, scanner);
+                ModAdapter modAdapter = new ModAdapter(modInfoList, instance.moddingData, scanner);
                 mModRecyclerView.setAdapter(modAdapter);
                 modAdapter.performSearch(m->true, mProgressBar);
             });
