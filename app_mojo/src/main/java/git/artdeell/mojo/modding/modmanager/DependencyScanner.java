@@ -1,8 +1,5 @@
 package git.artdeell.mojo.modding.modmanager;
 
-import android.content.Context;
-import android.util.Log;
-
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -18,34 +15,29 @@ import me.andreasmelone.basicmodinfoparser.platform.Platform;
 import me.andreasmelone.basicmodinfoparser.platform.dependency.Dependency;
 import me.andreasmelone.basicmodinfoparser.platform.dependency.ProvidedMod;
 import me.andreasmelone.basicmodinfoparser.platform.modinfo.ProvidesList;
-import me.andreasmelone.basicmodinfoparser.util.ModInfoParseException;
 
-// TODO: implement jar in jar scanning (this will fix fabric-api provides)
 public class DependencyScanner {
     private final Platform mPlatform;
     private final Map<String, List<ModInfo>> mDeps = new HashMap<>();
 
     public DependencyScanner(Platform platform, List<ModInfo> modInfos) {
         this.mPlatform = platform;
+        rebuild(modInfos);
+    }
+
+    public void rebuild(List<ModInfo> modInfos) {
+        mDeps.clear();
         build(modInfos);
     }
 
-    private BasicModInfo getBasicInfo(ContainedModInfo cmi) {
-        try {
-            BasicModInfo[] infos = cmi.modFile.getInfo(mPlatform);
-            return infos.length > 0 ? infos[0] : null;
-        } catch (ModInfoParseException e) {
-            Log.e("DependencyScanner", "Unable to parse mod " + cmi.jarFile.getName() + "!");
-            return null;
-        }
-    }
-
     private void build(List<ModInfo> modInfos) {
+        if(modInfos == null) return;
         for(ModInfo mi : modInfos) {
             if(!(mi instanceof ContainedModInfo)) continue;
-            BasicModInfo bmi = getBasicInfo((ContainedModInfo) mi);
+            BasicModInfo bmi = ((ContainedModInfo) mi).basicModInfo;
             if(bmi == null) continue;
             for(Dependency dep : bmi.getDependencies()) {
+                if(dep == null || dep.getModId() == null || !dep.isMandatory()) continue;
                 List<ModInfo> dependants = mDeps.get(dep.getModId());
                 if(dependants == null) {
                     dependants = new ArrayList<>();
@@ -64,9 +56,7 @@ public class DependencyScanner {
             if(provided != null) {
                 for(ProvidedMod<?> providedMod : provided) {
                     if(providedMod != null && providedMod.getId() != null) {
-                        Log.i("DependencyScanner", "Adding mod with id " + providedMod.getId());
                         res.add(providedMod.getId());
-
                     }
                 }
             }
@@ -87,7 +77,7 @@ public class DependencyScanner {
      * @return a list of dependencies
      */
     public List<ModInfo> getEnabledDependencies(ModInfo mi) {
-        BasicModInfo bmi = mi instanceof ContainedModInfo ? getBasicInfo((ContainedModInfo) mi) : null;
+        BasicModInfo bmi = mi instanceof ContainedModInfo ? ((ContainedModInfo) mi).basicModInfo : null;
         if(bmi == null || bmi.getId() == null) return Collections.emptyList();
         List<ModInfo> res = new ArrayList<>();
         Set<ModInfo> visited = new HashSet<>();
@@ -100,7 +90,8 @@ public class DependencyScanner {
             visited.add(current);
             if(current.disabled) continue;
             res.add(current);
-            BasicModInfo currInfo = getBasicInfo((ContainedModInfo) current);
+            BasicModInfo currInfo = current instanceof ContainedModInfo ?
+                    ((ContainedModInfo) current).basicModInfo : null;
             if(currInfo == null || currInfo.getId() == null) continue;
             enqueueIds(currInfo, queue);
         }
