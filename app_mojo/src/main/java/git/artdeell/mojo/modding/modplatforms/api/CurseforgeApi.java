@@ -22,6 +22,7 @@ import git.artdeell.mojo.modding.modplatforms.api.modloader.ForgelikeLoaderInsta
 import git.artdeell.mojo.modding.modplatforms.api.modloader.LoaderInstaller;
 import git.artdeell.mojo.modding.modplatforms.models.Constants;
 import git.artdeell.mojo.modding.modplatforms.models.CurseManifest;
+import git.artdeell.mojo.modding.modplatforms.models.ModDependency;
 import git.artdeell.mojo.modding.modplatforms.models.ModDetail;
 import git.artdeell.mojo.modding.modplatforms.models.ModDownload;
 import git.artdeell.mojo.modding.modplatforms.models.ModItem;
@@ -60,6 +61,7 @@ public class CurseforgeApi implements ModdingApi {
     private static final int CURSEFORGE_LOADER_FABRIC = 4;
     private static final int CURSEFORGE_LOADER_QUILT = 5;
     private static final int CURSEFORGE_LOADER_NEOFORGE = 6;
+    private static final int CURSEFORGE_RELATION_REQUIRED = 3;
 
     private static int getModLoaderType(String modLoader) {
         if (modLoader == null) return 0;
@@ -99,20 +101,25 @@ public class CurseforgeApi implements ModdingApi {
         JsonObject paginationInfo = response.getAsJsonObject("pagination");
         ArrayList<ModItem> modItemList = new ArrayList<>(dataArray.size());
         for(int i = 0; i < dataArray.size(); i++) {
-            JsonObject dataElement = dataArray.get(i).getAsJsonObject();
-            JsonElement allowModDistribution = dataElement.get("allowModDistribution");
-            // Gson automatically casts null to false, which leans to issues
-            // So, only check the distribution flag if it is non-null
-            if(!allowModDistribution.isJsonNull() && !allowModDistribution.getAsBoolean()) {
-                Log.i("CurseforgeApi", "Skipping item "+dataElement.get("name").getAsString() + " because curseforge sucks");
+            JsonObject dataElement = GsonJsonUtils.getJsonObjectSafe(dataArray.get(i));
+            if(dataElement == null) continue;
+            JsonElement allowModDistribution = GsonJsonUtils.getElementSafe(dataElement, "allowModDistribution");
+            if(allowModDistribution != null && allowModDistribution.isJsonPrimitive() &&
+                    allowModDistribution.getAsJsonPrimitive().isBoolean() && !allowModDistribution.getAsBoolean()) {
+                String skippedName = GsonJsonUtils.getStringSafe(dataElement, "name");
+                Log.i("CurseforgeApi", "Skipping item " + skippedName + " because curseforge sucks");
                 continue;
             }
+            String modId = GsonJsonUtils.getStringSafe(dataElement, "id");
+            if(modId == null) continue;
+            JsonObject logo = GsonJsonUtils.getJsonObjectSafe(dataElement, "logo");
+            String iconUrl = logo != null ? GsonJsonUtils.getStringSafe(logo, "thumbnailUrl") : null;
             ModItem modItem = new ModItem(Constants.SOURCE_CURSEFORGE,
                     searchFilters.isModpack,
-                    dataElement.get("id").getAsString(),
-                    dataElement.get("name").getAsString(),
-                    dataElement.get("summary").getAsString(),
-                    dataElement.getAsJsonObject("logo").get("thumbnailUrl").getAsString());
+                    modId,
+                    GsonJsonUtils.getStringSafe(dataElement, "name"),
+                    GsonJsonUtils.getStringSafe(dataElement, "summary"),
+                    iconUrl);
             modItemList.add(modItem);
         }
         if(curseforgeSearchResult == null) curseforgeSearchResult = new CurseforgeSearchResult();
@@ -137,34 +144,91 @@ public class CurseforgeApi implements ModdingApi {
             index = getPaginatedDetails(allModDetails, index, item.id, filters);
         }
         if(index == CURSEFORGE_PAGINATION_ERROR) return null;
-        int length = allModDetails.size();
-        ModDownload[] downloads = new ModDownload[length];
-        for(int i = 0; i < allModDetails.size(); i++) {
-            JsonObject modDetail = allModDetails.get(i);
-            // TODO: be more robust
-            String versionName = modDetail.get("displayName").getAsString();
-            String downloadUrl = modDetail.get("downloadUrl").getAsString();
-            String fileName = modDetail.get("fileName").getAsString();
-            String versionId = modDetail.get("id").getAsString();
-            long fileSize = modDetail.get("fileLength").getAsLong();
+        ArrayList<ModDownload> downloads = new ArrayList<>(allModDetails.size());
+        for(JsonObject modDetail : allModDetails) {
+            ModDownload download = parseDownload(modDetail);
+            if(download != null) downloads.add(download);
+        }
+        return downloads.toArray(new ModDownload[0]);
+    }
 
-            String mcVersion = null;
-            ArrayList<String> gameVersionList = new ArrayList<>();
-            ArrayList<String> loaderList = new ArrayList<>();
-            JsonArray gameVersions = modDetail.getAsJsonArray("gameVersions");
+    private ModDependency[] parseDependencies(JsonObject modDetail) {
+        JsonArray dependenciesArray = GsonJsonUtils.getJsonArraySafe(modDetail, "dependencies");
+        if(dependenciesArray == null) return new ModDependency[0];
+        ArrayList<ModDependency> dependencies = new ArrayList<>();
+        for(JsonElement element : dependenciesArray) {
+            JsonObject dependencyObject = GsonJsonUtils.getJsonObjectSafe(element);
+            if(dependencyObject == null) continue;
+            int relationType = GsonJsonUtils.getIntSafe(dependencyObject, "relationType", -1);
+            if(relationType != CURSEFORGE_RELATION_REQUIRED) continue;
+            JsonElement modIdElement = GsonJsonUtils.getElementSafe(dependencyObject, "modId");
+            if(modIdElement == null || !modIdElement.isJsonPrimitive()) continue;
+            String projectId;
+            try {
+                projectId = modIdElement.getAsString();
+            }catch(RuntimeException e) {
+                continue;
+            }
+            dependencies.add(new ModDependency(projectId, null, true));
+        }
+        return dependencies.toArray(new ModDependency[0]);
+    }
+
+    private ModDownload parseDownload(JsonObject modDetail) {
+        String versionName = GsonJsonUtils.getStringSafe(modDetail, "displayName");
+        String downloadUrl = GsonJsonUtils.getStringSafe(modDetail, "downloadUrl");
+        String fileName = GsonJsonUtils.getStringSafe(modDetail, "fileName");
+        String versionId = GsonJsonUtils.getStringSafe(modDetail, "id");
+        if(downloadUrl == null || fileName == null) return null;
+        if(versionName == null) versionName = fileName;
+        JsonElement fileLengthElement = GsonJsonUtils.getElementSafe(modDetail, "fileLength");
+        long fileSize = fileLengthElement != null && fileLengthElement.isJsonPrimitive() ?
+                fileLengthElement.getAsLong() : -1;
+
+        String mcVersion = null;
+        ArrayList<String> gameVersionList = new ArrayList<>();
+        ArrayList<String> loaderList = new ArrayList<>();
+        JsonArray gameVersions = GsonJsonUtils.getJsonArraySafe(modDetail, "gameVersions");
+        if(gameVersions != null) {
             for(JsonElement jsonElement : gameVersions) {
+                if(jsonElement == null || !jsonElement.isJsonPrimitive()) continue;
                 String gameVersion = jsonElement.getAsString();
                 if(sMcVersionPattern.matcher(gameVersion).matches()) {
                     gameVersionList.add(gameVersion);
                     if(mcVersion == null) mcVersion = gameVersion;
                 } else loaderList.add(gameVersion);
             }
-
-            String hash = getSha1FromModData(modDetail);
-            downloads[i] = new ModDownload(versionName, mcVersion, downloadUrl, hash, fileName, versionId, fileSize,
-                    gameVersionList.toArray(new String[0]), loaderList.toArray(new String[0]));
         }
-        return downloads;
+
+        String hash = getSha1FromModData(modDetail);
+        ModDependency[] dependencies = parseDependencies(modDetail);
+        return new ModDownload(versionName, mcVersion, downloadUrl, hash, fileName, versionId, fileSize,
+                gameVersionList.toArray(new String[0]), loaderList.toArray(new String[0]), dependencies);
+    }
+
+    @Override
+    public ModDownload resolveDependency(ModSource source, ModDependency dependency, SearchFilters filters) {
+        if(dependency == null || !dependency.required ||
+                dependency.projectId == null || dependency.projectId.isEmpty()) return null;
+        HashMap<String, Object> params = new HashMap<>();
+        params.put("index", 0);
+        params.put("pageSize", CURSEFORGE_PAGINATION_SIZE);
+        addFilterParams(params, filters);
+        JsonObject response = mApiHandler.get("mods/" + dependency.projectId + "/files", params, JsonObject.class);
+        JsonArray data = GsonJsonUtils.getJsonArraySafe(response, "data");
+        if(data == null) return null;
+        for(JsonElement element : data) {
+            JsonObject fileInfo = GsonJsonUtils.getJsonObjectSafe(element);
+            if(fileInfo == null) continue;
+            JsonElement isServerPack = GsonJsonUtils.getElementSafe(fileInfo, "isServerPack");
+            if(isServerPack != null && isServerPack.isJsonPrimitive() &&
+                    isServerPack.getAsJsonPrimitive().isBoolean() && isServerPack.getAsBoolean()) continue;
+            ModDownload download = parseDownload(fileInfo);
+            if(download == null) continue;
+            if(filters != null && !download.matches(filters.mcVersion, filters.modLoader)) continue;
+            return download;
+        }
+        return null;
     }
 
     @Override
@@ -176,33 +240,35 @@ public class CurseforgeApi implements ModdingApi {
         return ModpackInstaller.installModpack(modpackName, modpackName, modpackFile, icon, this::installCurseforgeZip);
     }
 
+    private static void addFilterParams(HashMap<String, Object> params, SearchFilters filters) {
+        if(filters == null) return;
+        if (filters.mcVersion != null && !filters.mcVersion.isEmpty()) {
+            params.put("gameVersion", filters.mcVersion);
+        }
+        int loaderType = getModLoaderType(filters.modLoader);
+        // Can't use quilt or fabric for CF. CF sucks.
+        if(loaderType != 0 && loaderType != CURSEFORGE_LOADER_QUILT) {
+            params.put("modLoaderType", loaderType);
+        }
+    }
+
     private int getPaginatedDetails(ArrayList<JsonObject> objectList, int index, String modId, SearchFilters filters) {
         HashMap<String, Object> params = new HashMap<>();
         params.put("index", index);
         params.put("pageSize", CURSEFORGE_PAGINATION_SIZE);
-
-        if(filters != null) {
-            if (filters.mcVersion != null && !filters.mcVersion.isEmpty()) {
-                params.put("gameVersion", filters.mcVersion);
-            }
-            int loaderType = getModLoaderType(filters.modLoader);
-            // Can't use quilt or fabric for CF. CF sucks.
-            if(loaderType != 0 && loaderType != CURSEFORGE_LOADER_QUILT) {
-                params.put("modLoaderType", loaderType);
-            }
-        }
+        addFilterParams(params, filters);
 
         JsonObject response = mApiHandler.get("mods/"+modId+"/files", params, JsonObject.class);
         JsonArray data = GsonJsonUtils.getJsonArraySafe(response, "data");
-        Log.i("CurseforgeApi", "data...");
         if(data == null) return CURSEFORGE_PAGINATION_ERROR;
-        Log.i("CurseforgeApi", "filtering...");
         for(int i = 0; i < data.size(); i++) {
-            JsonObject fileInfo = data.get(i).getAsJsonObject();
-            if(fileInfo.get("isServerPack").getAsBoolean()) continue;
+            JsonObject fileInfo = GsonJsonUtils.getJsonObjectSafe(data.get(i));
+            if(fileInfo == null) continue;
+            JsonElement isServerPack = GsonJsonUtils.getElementSafe(fileInfo, "isServerPack");
+            if(isServerPack != null && isServerPack.isJsonPrimitive() &&
+                    isServerPack.getAsJsonPrimitive().isBoolean() && isServerPack.getAsBoolean()) continue;
             objectList.add(fileInfo);
         }
-        Log.i("CurseforgeApi", "pag_end");
         if(data.size() < CURSEFORGE_PAGINATION_SIZE) {
             return CURSEFORGE_PAGINATION_END_REACHED; // we read the remainder! yay!
         }
