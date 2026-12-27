@@ -17,4 +17,16 @@ public class PlatformMetadata {
         this.gameVersion = gameVersion;
         this.platform = platform;
     }
+
+    public String getLoaderName() {
+        if(platform == null) return null;
+        switch (platform) {
+            case FABRIC: return "fabric";
+            case QUILT: return "quilt";
+            case NEOFORGE: return "neoforge";
+            case FORGE:
+            case FORGE_LEGACY: return "forge";
+            default: return null;
+        }
+    }
 }
